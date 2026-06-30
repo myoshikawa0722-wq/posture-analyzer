@@ -1,0 +1,1417 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>姿勢評価システム</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', 'Yu Gothic', sans-serif;
+  background: #f0f4f8;
+  color: #2d3748;
+  min-height: 100vh;
+}
+
+header {
+  background: linear-gradient(135deg, #1a365d 0%, #2a4a7f 100%);
+  color: white;
+  padding: 0.9rem 1.5rem;
+  display: flex; align-items: center; gap: 0.75rem;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+header h1  { font-size: 1.25rem; font-weight: 700; }
+header .sub { font-size: 0.75rem; opacity: 0.75; }
+
+.container { max-width: 900px; margin: 0 auto; padding: 1.5rem 1rem; }
+
+.screen { display: none; }
+.screen.active { display: block; }
+
+/* ── カード ── */
+.card {
+  background: white; border-radius: 14px;
+  padding: 1.75rem; box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+  margin-bottom: 1.25rem;
+}
+.card h2 { font-size: 1.2rem; font-weight: 700; margin-bottom: 1.25rem; color: #1a365d; }
+.card h3 { font-size: 1rem; font-weight: 600; color: #2d3748; margin-bottom: 0.75rem; }
+
+/* ── ステップバー ── */
+.step-bar { display: flex; align-items: center; margin-bottom: 1.5rem; }
+.step-item { flex: 1; display: flex; flex-direction: column; align-items: center; position: relative; }
+.step-item:not(:last-child)::after {
+  content: ''; position: absolute; top: 14px; left: 50%;
+  width: 100%; height: 3px; background: #e2e8f0; z-index: 0; transition: background 0.3s;
+}
+.step-item.done:not(:last-child)::after { background: #48bb78; }
+.step-circle {
+  width: 28px; height: 28px; border-radius: 50%;
+  background: #e2e8f0; color: #a0aec0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 0.8rem; font-weight: 700;
+  position: relative; z-index: 1; transition: all 0.3s;
+}
+.step-item.done   .step-circle { background: #48bb78; color: white; }
+.step-item.active .step-circle { background: #4299e1; color: white; box-shadow: 0 0 0 3px rgba(66,153,225,0.3); }
+.step-label { font-size: 0.72rem; color: #718096; margin-top: 4px; }
+.step-item.active .step-label { color: #4299e1; font-weight: 600; }
+
+/* ── フォーム ── */
+.form-group { margin-bottom: 1.5rem; }
+.form-group label { display: block; font-weight: 600; font-size: 0.9rem; color: #4a5568; margin-bottom: 0.5rem; }
+.form-group input[type="number"] {
+  padding: 0.6rem 1rem; border: 2px solid #e2e8f0;
+  border-radius: 8px; font-size: 1rem; width: 180px;
+  transition: border-color 0.2s;
+}
+.form-group input[type="number"]:focus { outline: none; border-color: #4299e1; }
+.range-row { display: flex; align-items: center; gap: 1rem; }
+.range-row input[type="range"] { flex: 1; max-width: 300px; cursor: pointer; }
+.range-val { font-size: 1.5rem; font-weight: 700; color: #4299e1; min-width: 55px; }
+.hint { font-size: 0.8rem; color: #718096; margin-top: 0.35rem; }
+
+/* チップ共通 */
+.chips { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.4rem; }
+.chip {
+  padding: 0.4rem 0.9rem;
+  border: 2px solid #e2e8f0; border-radius: 20px;
+  background: white; color: #4a5568;
+  font-size: 0.88rem; font-weight: 600;
+  cursor: pointer; transition: all 0.15s; white-space: nowrap;
+}
+.chip:hover { border-color: #90cdf4; background: #ebf8ff; }
+.chip.selected { border-color: #4299e1; background: #4299e1; color: white; }
+.chip:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* カメラ選択 */
+.cam-detect-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.cam-select {
+  flex: 1; min-width: 200px; max-width: 420px;
+  padding: 0.55rem 0.9rem;
+  border: 2px solid #e2e8f0; border-radius: 8px;
+  font-size: 0.88rem; background: white; cursor: pointer;
+  transition: border-color 0.2s;
+}
+.cam-select:focus { outline: none; border-color: #4299e1; }
+.cam-status { font-size: 0.8rem; color: #718096; }
+.cam-status.ok { color: #276749; }
+.cam-status.err { color: #c53030; }
+
+/* アスペクト比プレビュー in チップ */
+.chip .ratio-preview {
+  display: inline-block; border: 1.5px solid currentColor;
+  margin-right: 5px; vertical-align: middle;
+  opacity: 0.7;
+}
+
+/* ── ボタン ── */
+.btn {
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  padding: 0.65rem 1.4rem; border: none; border-radius: 8px;
+  font-size: 0.95rem; font-weight: 600; cursor: pointer;
+  transition: all 0.15s; white-space: nowrap;
+}
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: #4299e1; color: white; }
+.btn-primary:hover:not(:disabled) { background: #3182ce; transform: translateY(-1px); }
+.btn-success { background: #48bb78; color: white; }
+.btn-success:hover:not(:disabled) { background: #38a169; transform: translateY(-1px); }
+.btn-ghost   { background: #edf2f7; color: #4a5568; }
+.btn-ghost:hover:not(:disabled) { background: #e2e8f0; }
+.btn-sm { padding: 0.4rem 0.9rem; font-size: 0.85rem; }
+.actions { display: flex; gap: 0.75rem; margin-top: 1.25rem; flex-wrap: wrap; }
+
+/* ── カメララッパー ── */
+.camera-wrap {
+  position: relative; width: 100%; max-width: 640px;
+  margin: 0 auto; border-radius: 10px; overflow: hidden;
+  background: #0d1117;
+  /* aspect-ratio は JS で動的に設定 */
+  aspect-ratio: 4/3;
+}
+/* 縦型の場合は高さを制限 */
+.camera-wrap.portrait { max-width: 360px; max-height: 80vh; }
+
+.camera-wrap video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.camera-wrap #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+/* カメラ内オーバーレイ情報 */
+.cam-info-badge {
+  position: absolute; bottom: 0.6rem; left: 0.6rem;
+  background: rgba(0,0,0,0.6); color: rgba(255,255,255,0.85);
+  font-size: 0.72rem; padding: 0.2rem 0.55rem;
+  border-radius: 10px; pointer-events: none; z-index: 5;
+}
+
+/* 撮影ツールバー（撮影画面上部） */
+.cam-toolbar {
+  display: flex; align-items: center; gap: 0.5rem;
+  background: #edf2f7; border-radius: 8px;
+  padding: 0.5rem 0.75rem; margin-bottom: 0.75rem;
+  flex-wrap: wrap;
+}
+.cam-toolbar label { font-size: 0.78rem; color: #4a5568; font-weight: 600; white-space: nowrap; }
+.cam-toolbar .cam-select { max-width: 260px; font-size: 0.82rem; padding: 0.35rem 0.6rem; }
+.cam-toolbar .chip { font-size: 0.78rem; padding: 0.3rem 0.65rem; }
+.toolbar-sep { width: 1px; height: 20px; background: #cbd5e0; margin: 0 0.25rem; }
+.cam-toolbar .btn-sm { font-size: 0.8rem; padding: 0.35rem 0.8rem; }
+
+/* 録画バッジ */
+#rec-badge {
+  display: none; position: absolute; top: 0.75rem; right: 0.75rem;
+  background: rgba(0,0,0,0.65); color: white;
+  font-size: 0.85rem; font-weight: 600;
+  padding: 0.3rem 0.7rem; border-radius: 20px;
+  align-items: center; gap: 0.4rem; z-index: 5;
+}
+#rec-badge.show { display: flex; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: #fc8181; animation: blink 1s infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+/* 品質バー */
+.quality-row { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.6rem; font-size: 0.82rem; color: #718096; }
+.q-bar-wrap { flex: 1; height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; }
+.q-bar { height: 100%; border-radius: 3px; background: #48bb78; width: 0%; transition: width 0.2s; }
+
+/* プログレス */
+.progress-wrap { display: none; margin-top: 0.75rem; }
+.progress-wrap.show { display: block; }
+.progress-info { display: flex; justify-content: space-between; font-size: 0.82rem; color: #718096; margin-bottom: 0.3rem; }
+.progress-bg   { height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden; }
+.progress-fill { height: 100%; background: linear-gradient(90deg,#4299e1,#63b3ed); border-radius: 4px; transition: width 0.12s linear; }
+
+/* 結果 */
+#result-box { display: none; margin-top: 1.25rem; }
+#result-box.show { display: block; }
+.result-img-wrap { border-radius: 10px; overflow: hidden; background: #0d1117; max-width: 640px; margin: 0 auto; }
+.result-img-wrap canvas { display: block; width: 100%; }
+
+.instr {
+  background: #ebf8ff; border-left: 4px solid #4299e1;
+  padding: 0.85rem 1rem; border-radius: 0 8px 8px 0;
+  font-size: 0.88rem; line-height: 1.6; color: #2c5282; margin-bottom: 1rem;
+}
+.dir-badge {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  background: #ebf8ff; color: #2b6cb0;
+  padding: 0.45rem 1rem; border-radius: 20px;
+  font-size: 1.05rem; font-weight: 700; margin-bottom: 1rem;
+}
+
+/* ── 全画面 セルフタイマー ── */
+#st-overlay {
+  display: none; position: fixed; inset: 0; z-index: 200;
+  background: rgba(10,20,40,0.93);
+  flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+#st-overlay.show { display: flex; }
+#st-dir-label  { font-size: 1.4rem; font-weight: 700; color: #90cdf4; margin-bottom: 0.2rem; }
+#st-step-label { font-size: 0.95rem; color: rgba(255,255,255,0.5); margin-bottom: 1.25rem; }
+#st-num {
+  font-size: clamp(7rem,22vw,14rem); font-weight: 900; line-height: 1;
+  color: white; text-shadow: 0 0 40px rgba(99,179,237,0.6);
+}
+#st-num.pop { animation: stpop 0.35s ease; }
+@keyframes stpop { 0%{transform:scale(1.25);opacity:0.6} 60%{transform:scale(0.96)} 100%{transform:scale(1);opacity:1} }
+#st-num.warn { color: #f6ad55; text-shadow: 0 0 40px rgba(246,173,85,0.7); }
+#st-num.go   { color: #68d391; text-shadow: 0 0 60px rgba(104,211,145,0.8); }
+#st-sub { font-size: 1.1rem; color: rgba(255,255,255,0.65); margin-top: 1.25rem; }
+#st-cam-info { font-size: 0.85rem; color: rgba(255,255,255,0.4); margin-top: 0.5rem; }
+#st-cancel-btn {
+  margin-top: 2.5rem; padding: 0.6rem 1.6rem;
+  border: 2px solid rgba(255,255,255,0.3); border-radius: 25px;
+  background: transparent; color: rgba(255,255,255,0.6);
+  font-size: 0.9rem; cursor: pointer; transition: all 0.2s;
+}
+#st-cancel-btn:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.5); color: white; }
+
+/* ── 解析 ── */
+.tab-nav { display: flex; border-bottom: 2px solid #e2e8f0; margin-bottom: 1.5rem; overflow-x: auto; }
+.tab-btn {
+  padding: 0.55rem 1.1rem; border: none; background: none;
+  cursor: pointer; font-size: 0.9rem; color: #718096;
+  border-bottom: 3px solid transparent; margin-bottom: -2px;
+  font-weight: 500; transition: all 0.2s; white-space: nowrap;
+}
+.tab-btn.active { color: #4299e1; border-bottom-color: #4299e1; font-weight: 700; }
+
+.analysis-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+@media (max-width: 620px) { .analysis-layout { grid-template-columns: 1fr; } }
+
+.mtable { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.mtable th { background: #edf2f7; padding: 0.55rem 0.75rem; text-align: left; font-weight: 600; color: #4a5568; border-bottom: 2px solid #e2e8f0; }
+.mtable td { padding: 0.45rem 0.75rem; border-bottom: 1px solid #f0f4f8; vertical-align: middle; }
+.mtable tr:last-child td { border-bottom: none; }
+.mtable tr:hover td { background: #f7fafc; }
+.val-num { font-weight: 700; text-align: right; font-family: monospace; font-size: 0.95rem; }
+.positive { color: #e53e3e; }
+.negative { color: #3182ce; }
+.neutral  { color: #276749; }
+
+.frame-badge { display: inline-flex; align-items: center; gap: 0.35rem; background: #f0fff4; color: #276749; border: 1px solid #c6f6d5; padding: 0.25rem 0.65rem; border-radius: 12px; font-size: 0.78rem; font-weight: 600; }
+.warn-badge  { display: inline-flex; align-items: center; gap: 0.35rem; background: #fffaf0; color: #c05621; border: 1px solid #fbd38d; padding: 0.25rem 0.65rem; border-radius: 12px; font-size: 0.78rem; font-weight: 600; }
+
+.err-box { background: #fff5f5; border: 1px solid #fc8181; padding: 1rem; border-radius: 8px; color: #c53030; font-size: 0.9rem; margin-top: 0.75rem; display: none; }
+
+@media print {
+  header { background: #1a365d !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .actions, .tab-nav, #btn-area, #st-overlay, .cam-toolbar { display: none !important; }
+  #screen-setup, #screen-capture { display: none !important; }
+  #screen-analysis { display: block !important; }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <span style="font-size:1.6rem">🦴</span>
+  <div>
+    <h1>姿勢評価システム</h1>
+    <div class="sub">MediaPipe Pose — 4方向計測 v0.3</div>
+  </div>
+</header>
+
+<!-- ═══ 全画面セルフタイマー ═══ -->
+<div id="st-overlay">
+  <div id="st-dir-label">正面</div>
+  <div id="st-step-label">STEP 1 / 4</div>
+  <div id="st-num">10</div>
+  <div id="st-sub">カメラの前に立ってください</div>
+  <div id="st-cam-info"></div>
+  <button id="st-cancel-btn" onclick="cancelTimer()">✕ キャンセル</button>
+</div>
+
+<div class="container">
+
+<!-- ═══════════════════════════════════
+     SCREEN 1: セットアップ
+═══════════════════════════════════ -->
+<div id="screen-setup" class="screen active">
+  <div class="card">
+    <h2>📋 初期設定</h2>
+
+    <!-- 身長 -->
+    <div class="form-group">
+      <label>身長（cm）</label>
+      <input type="number" id="in-height" value="170" min="100" max="220" step="0.5">
+      <div class="hint">鼻〜足首のピクセル距離から px/mm スケールを自動算出（目安：身長の88%）</div>
+    </div>
+
+    <!-- カメラ選択 -->
+    <div class="form-group">
+      <label>📷 カメラ選択</label>
+      <div class="cam-detect-row">
+        <button class="btn btn-ghost btn-sm" id="btn-detect" onclick="detectCameras()">
+          🔍 カメラを検索
+        </button>
+        <span class="cam-status" id="cam-status">未検索</span>
+      </div>
+      <div id="cam-select-wrap" style="display:none; margin-top:0.5rem;">
+        <select class="cam-select" id="setup-cam-select" onchange="onSetupCamChange()"></select>
+      </div>
+      <div class="hint">「カメラを検索」でカメラ一覧を取得します。前面・背面・外部カメラを切り替えられます。</div>
+    </div>
+
+    <!-- 向き設定 -->
+    <div class="form-group">
+      <label>↕ 撮影向き・アスペクト比</label>
+      <div class="chips" id="orient-chips">
+        <button class="chip" data-orient="portrait"
+          onclick="selectOrient('portrait')"
+          title="スマートフォン縦撮り向き">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <svg width="10" height="18" viewBox="0 0 10 18" style="border:1.5px solid currentColor;border-radius:1px"><rect width="10" height="18" fill="none"/></svg>
+            縦型 9:16
+          </span>
+        </button>
+        <button class="chip selected" data-orient="standard"
+          onclick="selectOrient('standard')"
+          title="標準ウェブカメラ向き">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <svg width="14" height="10" viewBox="0 0 14 10" style="border:1.5px solid currentColor;border-radius:1px"><rect width="14" height="10" fill="none"/></svg>
+            標準 4:3
+          </span>
+        </button>
+        <button class="chip" data-orient="landscape"
+          onclick="selectOrient('landscape')"
+          title="ワイドスクリーン向き">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <svg width="18" height="10" viewBox="0 0 18 10" style="border:1.5px solid currentColor;border-radius:1px"><rect width="18" height="10" fill="none"/></svg>
+            横型 16:9
+          </span>
+        </button>
+        <button class="chip" data-orient="square"
+          onclick="selectOrient('square')"
+          title="正方形">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <svg width="12" height="12" viewBox="0 0 12 12" style="border:1.5px solid currentColor;border-radius:1px"><rect width="12" height="12" fill="none"/></svg>
+            正方 1:1
+          </span>
+        </button>
+      </div>
+      <div class="hint">全身が縦に収まる<strong>縦型 9:16</strong>が姿勢撮影に最適です（スマートフォン設置時）</div>
+    </div>
+
+    <!-- セルフタイマー -->
+    <div class="form-group">
+      <label>⏱ セルフタイマー（撮影開始までの待機）</label>
+      <div class="chips" id="timer-chips">
+        <button class="chip" data-val="0"  onclick="selectTimer(0)">なし</button>
+        <button class="chip" data-val="5"  onclick="selectTimer(5)">5秒</button>
+        <button class="chip selected" data-val="10" onclick="selectTimer(10)">10秒</button>
+        <button class="chip" data-val="15" onclick="selectTimer(15)">15秒</button>
+        <button class="chip" data-val="20" onclick="selectTimer(20)">20秒</button>
+        <button class="chip" data-val="30" onclick="selectTimer(30)">30秒</button>
+      </div>
+      <div class="hint">「撮影開始」を押してカメラ前に移動する時間です。全画面で大きく表示します。</div>
+    </div>
+
+    <!-- 撮影時間 -->
+    <div class="form-group">
+      <label>📹 撮影時間（各方向・全フレーム平均化）</label>
+      <div class="range-row">
+        <input type="range" id="in-dur" min="3" max="30" value="5" step="1">
+        <div class="range-val"><span id="dur-val">5</span>秒</div>
+      </div>
+      <div class="hint">撮影中の有効フレーム（信頼度 ≥ 60%）を平均して計測値を算出します</div>
+    </div>
+
+    <div class="instr">
+      ⚠️ <strong>撮影前の準備</strong><br>
+      ・タイトな服装または素肌に近い状態で撮影してください<br>
+      ・全身が映るよう 2〜3m 離れてください<br>
+      ・背景はシンプルに（白壁など）、明るい環境で<br>
+      ・素足または靴下のみ、自然な立位姿勢で静止します
+    </div>
+
+    <div class="actions">
+      <button class="btn btn-primary" onclick="startApp()">📷 撮影を開始する</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════
+     SCREEN 2: 撮影
+═══════════════════════════════════ -->
+<div id="screen-capture" class="screen">
+
+  <div class="step-bar">
+    <div class="step-item" id="step-0"><div class="step-circle">1</div><div class="step-label">正面</div></div>
+    <div class="step-item" id="step-1"><div class="step-circle">2</div><div class="step-label">右側面</div></div>
+    <div class="step-item" id="step-2"><div class="step-circle">3</div><div class="step-label">左側面</div></div>
+    <div class="step-item" id="step-3"><div class="step-circle">4</div><div class="step-label">後面</div></div>
+  </div>
+
+  <div class="card">
+    <div class="dir-badge" id="dir-badge">🧍 正面</div>
+    <div class="instr" id="dir-instr"></div>
+
+    <!-- ツールバー（カメラ切替・向き） -->
+    <div class="cam-toolbar" id="cam-toolbar">
+      <label>📷</label>
+      <select class="cam-select" id="live-cam-select"></select>
+      <div class="toolbar-sep"></div>
+      <label>向き</label>
+      <div class="chips" style="margin:0;gap:0.3rem;" id="live-orient-chips">
+        <button class="chip" data-orient="portrait"  onclick="applyLiveOrient('portrait')">縦 9:16</button>
+        <button class="chip selected" data-orient="standard"  onclick="applyLiveOrient('standard')">4:3</button>
+        <button class="chip" data-orient="landscape" onclick="applyLiveOrient('landscape')">横 16:9</button>
+        <button class="chip" data-orient="square"    onclick="applyLiveOrient('square')">1:1</button>
+      </div>
+      <div class="toolbar-sep"></div>
+      <button class="btn btn-ghost btn-sm" onclick="applyCameraChange()" id="btn-apply-cam">▶ 適用</button>
+    </div>
+
+    <!-- カメラ -->
+    <div class="camera-wrap" id="cam-wrap">
+      <video id="video" playsinline autoplay muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="rec-badge"><div class="rec-dot"></div><span id="rec-time">5s</span></div>
+      <div class="cam-info-badge" id="cam-info-badge"></div>
+    </div>
+
+    <!-- 品質 -->
+    <div class="quality-row" id="quality-row" style="display:none">
+      <span>検出精度</span>
+      <div class="q-bar-wrap"><div class="q-bar" id="q-bar"></div></div>
+      <span id="q-pct">0%</span>
+      <span id="q-frames" style="margin-left:0.5rem;font-size:0.75rem;"></span>
+    </div>
+
+    <!-- 録画プログレス -->
+    <div class="progress-wrap" id="prog-wrap">
+      <div class="progress-info">
+        <span>撮影中… 有効フレーム: <strong id="frame-cnt">0</strong> / <span id="total-cnt">0</span></span>
+        <span>残り <span id="prog-sec">5</span>秒</span>
+      </div>
+      <div class="progress-bg"><div class="progress-fill" id="prog-fill" style="width:0%"></div></div>
+    </div>
+
+    <div id="err-box" class="err-box"></div>
+
+    <div id="btn-area" class="actions">
+      <button class="btn btn-primary" id="btn-capture" onclick="beginSelfTimer()">⏱ 撮影開始</button>
+    </div>
+
+    <!-- 撮影結果 -->
+    <div id="result-box">
+      <h3 style="color:#276749;margin-bottom:0.75rem;">✅ 撮影完了</h3>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+        <div class="frame-badge" id="frame-info"></div>
+        <div id="scale-info" style="display:none;background:#ebf8ff;color:#2b6cb0;border:1px solid #bee3f8;padding:0.25rem 0.65rem;border-radius:12px;font-size:0.78rem;font-weight:600;"></div>
+      </div>
+      <div class="result-img-wrap"><canvas id="result-canvas"></canvas></div>
+      <div class="actions">
+        <button class="btn btn-success" id="btn-next" onclick="nextDirection()">次の方向へ →</button>
+        <button class="btn btn-ghost"   onclick="retake()">🔄 撮り直す</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════
+     SCREEN 3: 解析
+═══════════════════════════════════ -->
+<div id="screen-analysis" class="screen">
+  <div class="card">
+    <h2>📊 姿勢評価レポート</h2>
+    <div style="font-size:0.82rem;color:#718096;margin-bottom:1.25rem;" id="report-meta"></div>
+    <div class="tab-nav">
+      <button class="tab-btn active" onclick="showTab(0)">正面</button>
+      <button class="tab-btn"        onclick="showTab(1)">右側面</button>
+      <button class="tab-btn"        onclick="showTab(2)">左側面</button>
+      <button class="tab-btn"        onclick="showTab(3)">後面</button>
+    </div>
+    <div id="tab-content"></div>
+  </div>
+  <div class="actions" style="margin-bottom:2rem;">
+    <button class="btn btn-primary" onclick="window.print()">🖨️ 印刷・PDF保存</button>
+    <button class="btn btn-ghost"   onclick="resetAll()">🔄 最初からやり直す</button>
+  </div>
+</div>
+
+</div><!-- /container -->
+
+<!-- ═══════════════════════════════════
+     JavaScript
+═══════════════════════════════════ -->
+<script>
+'use strict';
+
+// ─────────────────────────────────────
+// 定数
+// ─────────────────────────────────────
+const LM = {
+  NOSE:0, L_EYE_IN:1, L_EYE:2, L_EYE_OUT:3,
+  R_EYE_IN:4, R_EYE:5, R_EYE_OUT:6,
+  L_EAR:7, R_EAR:8, MOUTH_L:9, MOUTH_R:10,
+  L_SHOULDER:11, R_SHOULDER:12,
+  L_ELBOW:13,    R_ELBOW:14,
+  L_WRIST:15,    R_WRIST:16,
+  L_HIP:23,  R_HIP:24,
+  L_KNEE:25, R_KNEE:26,
+  L_ANKLE:27, R_ANKLE:28,
+  L_HEEL:29,  R_HEEL:30,
+  L_FOOT:31,  R_FOOT:32
+};
+
+const CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,7],[0,4],[4,5],[5,6],[6,8],[9,10],
+  [11,12],[11,13],[13,15],[12,14],[14,16],
+  [11,23],[12,24],[23,24],
+  [23,25],[25,27],[27,29],[29,31],[27,31],
+  [24,26],[26,28],[28,30],[30,32],[28,32],
+  [15,17],[15,19],[15,21],[16,18],[16,20],[16,22]
+];
+
+const DIRECTIONS = [
+  { name:'正面',   icon:'🧍', type:'front',      step:'STEP 1 / 4',
+    instr:'カメラの正面に立ち、自然な立位姿勢をとってください。足幅は肩幅程度、腕は体側に自然に垂らし、目線は正面へ。',
+    midDesc:'正中線 = 左右足首中点（27+28 の 1/2）から垂直' },
+  { name:'右側面', icon:'🧍', type:'side_right', step:'STEP 2 / 4',
+    instr:'被験者の右側面をカメラに向けてください。腕は体側、正面を向いた立位姿勢で静止してください。',
+    midDesc:'鉛直基準 = 右足首（28）から垂直' },
+  { name:'左側面', icon:'🧍', type:'side_left',  step:'STEP 3 / 4',
+    instr:'被験者の左側面をカメラに向けてください。腕は体側、正面を向いた立位姿勢で静止してください。',
+    midDesc:'鉛直基準 = 左足首（27）から垂直' },
+  { name:'後面',   icon:'🧍', type:'back',       step:'STEP 4 / 4',
+    instr:'カメラに背中を向けて立ってください。足幅は肩幅程度、腕は体側に自然に垂らしてください。',
+    midDesc:'正中線 = 左右足首中点（27+28 の 1/2）から垂直' }
+];
+
+// アスペクト比設定
+const ORIENT = {
+  portrait:  { w:720,  h:1280, ratio:'9/16',  label:'縦型 9:16',  ar: 9/16  },
+  standard:  { w:640,  h:480,  ratio:'4/3',   label:'標準 4:3',   ar: 4/3   },
+  landscape: { w:1280, h:720,  ratio:'16/9',  label:'横型 16:9',  ar: 16/9  },
+  square:    { w:720,  h:720,  ratio:'1/1',   label:'正方 1:1',   ar: 1     },
+};
+
+const VIS_THRESHOLD = 0.60;
+
+// ─────────────────────────────────────
+// アプリ状態
+// ─────────────────────────────────────
+const S = {
+  height: 170,
+  duration: 5,
+  selfTimer: 10,
+  orientation: 'standard',
+  selectedCameraId: null,        // null = ブラウザデフォルト
+  availableCameras: [],
+  dirIdx: 0,
+  data: [],
+  pose: null,
+  stream: null,
+  raf: null,
+  sending: false,
+  phase: 'idle',
+  stRemain: 0,
+  stInterval: null,
+  recInterval: null,
+  recTimeout: null,
+  recStart: 0,
+  allLandmarks: [],
+  validLandmarks: [],
+  bestFrame: null,
+  bestScore: -1,
+};
+
+let audioCtx = null;
+
+// ─────────────────────────────────────
+// セットアップ UI イベント
+// ─────────────────────────────────────
+document.getElementById('in-dur').addEventListener('input', e => {
+  document.getElementById('dur-val').textContent = e.target.value;
+  S.duration = parseInt(e.target.value);
+});
+
+function selectTimer(val) {
+  S.selfTimer = val;
+  document.querySelectorAll('#timer-chips .chip').forEach(c =>
+    c.classList.toggle('selected', parseInt(c.dataset.val) === val));
+}
+
+function selectOrient(key) {
+  S.orientation = key;
+  document.querySelectorAll('#orient-chips .chip').forEach(c =>
+    c.classList.toggle('selected', c.dataset.orient === key));
+  // ライブ側も同期
+  syncLiveOrientChips();
+}
+
+function onSetupCamChange() {
+  S.selectedCameraId = document.getElementById('setup-cam-select').value || null;
+  syncLiveCamSelect();
+}
+
+// ─────────────────────────────────────
+// カメラ列挙
+// ─────────────────────────────────────
+async function detectCameras() {
+  const btn    = document.getElementById('btn-detect');
+  const status = document.getElementById('cam-status');
+  btn.disabled = true;
+  status.textContent  = '検索中…';
+  status.className    = 'cam-status';
+
+  try {
+    // 権限を得るためにいったんストリームを開く
+    const tmp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    tmp.getTracks().forEach(t => t.stop());
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    S.availableCameras = devices.filter(d => d.kind === 'videoinput');
+
+    if (S.availableCameras.length === 0) {
+      status.textContent = 'カメラが見つかりません';
+      status.className   = 'cam-status err';
+      btn.disabled       = false;
+      return;
+    }
+
+    // セットアップ用 select を更新
+    const sel = document.getElementById('setup-cam-select');
+    sel.innerHTML = S.availableCameras.map((c, i) =>
+      `<option value="${c.deviceId}">${c.label || 'カメラ ' + (i+1)}</option>`
+    ).join('');
+    document.getElementById('cam-select-wrap').style.display = 'block';
+
+    // ライブ用 select も更新
+    syncLiveCamSelect();
+
+    S.selectedCameraId = S.availableCameras[0].deviceId;
+    sel.value          = S.selectedCameraId;
+
+    status.textContent = `✓ ${S.availableCameras.length}台検出`;
+    status.className   = 'cam-status ok';
+    btn.textContent    = '🔄 再検索';
+    btn.disabled       = false;
+  } catch (e) {
+    status.textContent = 'エラー: ' + e.message;
+    status.className   = 'cam-status err';
+    btn.disabled       = false;
+  }
+}
+
+function syncLiveCamSelect() {
+  const lsel = document.getElementById('live-cam-select');
+  lsel.innerHTML = S.availableCameras.length
+    ? S.availableCameras.map((c, i) =>
+        `<option value="${c.deviceId}" ${c.deviceId === S.selectedCameraId ? 'selected' : ''}>
+          ${c.label || 'カメラ ' + (i+1)}
+        </option>`).join('')
+    : '<option value="">（未検索）</option>';
+}
+
+function syncLiveOrientChips() {
+  document.querySelectorAll('#live-orient-chips .chip').forEach(c =>
+    c.classList.toggle('selected', c.dataset.orient === S.orientation));
+}
+
+// ─────────────────────────────────────
+// ライブカメラ切替（撮影画面）
+// ─────────────────────────────────────
+function applyLiveOrient(key) {
+  S.orientation = key;
+  syncLiveOrientChips();
+  document.querySelectorAll('#orient-chips .chip').forEach(c =>
+    c.classList.toggle('selected', c.dataset.orient === key));
+}
+
+async function applyCameraChange() {
+  if (S.phase !== 'idle') return;
+  const lsel = document.getElementById('live-cam-select');
+  if (lsel.value) S.selectedCameraId = lsel.value;
+
+  // セットアップ側も同期
+  const ssel = document.getElementById('setup-cam-select');
+  if (ssel) ssel.value = S.selectedCameraId || '';
+
+  const btn = document.getElementById('btn-apply-cam');
+  btn.disabled    = true;
+  btn.textContent = '切替中…';
+  try {
+    await initCamera();
+    btn.textContent = '▶ 適用';
+  } catch(e) {
+    showErr('カメラ切替エラー: ' + e.message);
+    btn.textContent = '▶ 適用';
+  }
+  btn.disabled = false;
+}
+
+// ─────────────────────────────────────
+// 起動
+// ─────────────────────────────────────
+async function startApp() {
+  S.height    = parseFloat(document.getElementById('in-height').value) || 170;
+  S.duration  = parseInt(document.getElementById('in-dur').value) || 5;
+  S.dirIdx    = 0;
+  S.data      = [];
+
+  // セットアップ select からカメラID取得
+  const ssel = document.getElementById('setup-cam-select');
+  if (ssel && ssel.value) S.selectedCameraId = ssel.value;
+
+  showScreen('capture');
+  updateStepBar();
+  updateDirUI();
+  syncLiveCamSelect();
+  syncLiveOrientChips();
+  showErr('');
+
+  // AudioContext 初期化（ユーザー操作時）
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(_) {}
+  }
+
+  try {
+    await initPose();
+    await initCamera();
+  } catch(e) {
+    showErr('初期化エラー: ' + e.message);
+  }
+}
+
+// ─────────────────────────────────────
+// MediaPipe 初期化
+// ─────────────────────────────────────
+async function initPose() {
+  if (S.pose) return;  // 既に初期化済み
+  S.pose = new window.Pose({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${f}`
+  });
+  S.pose.setOptions({
+    modelComplexity: 2,
+    smoothLandmarks: true,
+    enableSegmentation: false,
+    smoothSegmentation: false,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.6
+  });
+  S.pose.onResults(onResults);
+  await S.pose.initialize();
+}
+
+// ─────────────────────────────────────
+// カメラ初期化（選択カメラ＋向きを適用）
+// ─────────────────────────────────────
+async function initCamera() {
+  // 既存ストリームを停止
+  if (S.stream) {
+    S.stream.getTracks().forEach(t => t.stop());
+    S.stream = null;
+  }
+  if (S.raf) { cancelAnimationFrame(S.raf); S.raf = null; }
+
+  const o = ORIENT[S.orientation];
+
+  // getUserMedia 制約
+  const videoConstraints = {
+    width:       { ideal: o.w },
+    height:      { ideal: o.h },
+    aspectRatio: { ideal: o.ar },
+  };
+  if (S.selectedCameraId) {
+    videoConstraints.deviceId = { exact: S.selectedCameraId };
+  }
+
+  try {
+    S.stream = await navigator.mediaDevices.getUserMedia({
+      video: videoConstraints,
+      audio: false
+    });
+  } catch (e) {
+    // exact deviceId で失敗した場合は ideal にフォールバック
+    if (S.selectedCameraId) {
+      videoConstraints.deviceId = { ideal: S.selectedCameraId };
+      S.stream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false
+      });
+    } else {
+      throw e;
+    }
+  }
+
+  const video = document.getElementById('video');
+  video.srcObject = S.stream;
+  await new Promise(r => { video.onloadedmetadata = r; });
+
+  // カメララッパーのアスペクト比を更新
+  const wrap = document.getElementById('cam-wrap');
+  wrap.style.aspectRatio = o.ratio;
+  wrap.classList.toggle('portrait', S.orientation === 'portrait');
+
+  // オーバーレイキャンバスのサイズをビデオの実際のサイズに合わせる
+  const ov = document.getElementById('overlay');
+  ov.width  = video.videoWidth;
+  ov.height = video.videoHeight;
+
+  // カメラ情報バッジ
+  const track = S.stream.getVideoTracks()[0];
+  const settings = track ? track.getSettings() : {};
+  const camLabel = track ? (track.label || 'カメラ') : 'カメラ';
+  document.getElementById('cam-info-badge').textContent =
+    `${camLabel.substring(0, 30)} ／ ${settings.width || o.w}×${settings.height || o.h} ／ ${o.label}`;
+
+  startLoop();
+
+  // カメラリストに追加検出（まだ未検索の場合、バックグラウンドで取得）
+  if (S.availableCameras.length === 0) {
+    navigator.mediaDevices.enumerateDevices().then(devices => {
+      S.availableCameras = devices.filter(d => d.kind === 'videoinput');
+      syncLiveCamSelect();
+    }).catch(() => {});
+  }
+}
+
+// ─────────────────────────────────────
+// MediaPipeフレームループ
+// ─────────────────────────────────────
+function startLoop() {
+  (async function loop() {
+    const v = document.getElementById('video');
+    if (!S.sending && v.readyState >= 2 && S.stream) {
+      S.sending = true;
+      try { await S.pose.send({ image: v }); } catch(_) {}
+      S.sending = false;
+    }
+    S.raf = requestAnimationFrame(loop);
+  })();
+}
+
+// ─────────────────────────────────────
+// MediaPipe コールバック
+// ─────────────────────────────────────
+function onResults(results) {
+  const ov  = document.getElementById('overlay');
+  const ctx = ov.getContext('2d');
+  ctx.clearRect(0, 0, ov.width, ov.height);
+
+  if (!results.poseLandmarks) return;
+  const lms = results.poseLandmarks;
+
+  drawSkeleton(ctx, lms, ov.width, ov.height);
+
+  const score = calcScore(lms);
+
+  if (S.phase === 'idle') {
+    document.getElementById('quality-row').style.display = 'flex';
+    document.getElementById('q-bar').style.width       = (score * 100) + '%';
+    document.getElementById('q-pct').textContent        = Math.round(score * 100) + '%';
+    document.getElementById('q-bar').style.background   =
+      score > 0.75 ? '#48bb78' : score > 0.5 ? '#ecc94b' : '#fc8181';
+  }
+
+  if (S.phase === 'recording') {
+    const copy = JSON.parse(JSON.stringify(lms));
+    S.allLandmarks.push(copy);
+    if (score >= VIS_THRESHOLD) S.validLandmarks.push(copy);
+
+    document.getElementById('frame-cnt').textContent = S.validLandmarks.length;
+    document.getElementById('total-cnt').textContent = S.allLandmarks.length;
+    document.getElementById('q-frames').textContent  =
+      `(有効率 ${S.allLandmarks.length ? Math.round(S.validLandmarks.length/S.allLandmarks.length*100) : 0}%)`;
+
+    if (score > S.bestScore) {
+      S.bestScore = score;
+      const rc = document.createElement('canvas');
+      rc.width = ov.width; rc.height = ov.height;
+      rc.getContext('2d').drawImage(results.image, 0, 0, rc.width, rc.height);
+      S.bestFrame = { rawCanvas: rc, landmarks: copy };
+    }
+  }
+}
+
+// ─────────────────────────────────────
+// セルフタイマー
+// ─────────────────────────────────────
+function beginSelfTimer() {
+  resetRecordState();
+  document.getElementById('btn-capture').disabled = true;
+  document.getElementById('quality-row').style.display = 'none';
+  setToolbarEnabled(false);
+
+  if (S.selfTimer <= 0) { startRecording(); return; }
+
+  const dir = DIRECTIONS[S.dirIdx];
+  document.getElementById('st-dir-label').textContent  = dir.name;
+  document.getElementById('st-step-label').textContent = dir.step;
+
+  const o = ORIENT[S.orientation];
+  const track = S.stream?.getVideoTracks()[0];
+  document.getElementById('st-cam-info').textContent =
+    (track ? track.label?.substring(0,40) || '' : '') + '  ' + o.label;
+
+  S.stRemain = S.selfTimer;
+  S.phase    = 'selfTimer';
+
+  const overlay = document.getElementById('st-overlay');
+  const numEl   = document.getElementById('st-num');
+  const subEl   = document.getElementById('st-sub');
+
+  overlay.classList.add('show');
+  updateSTNum(S.stRemain, numEl, subEl);
+
+  S.stInterval = setInterval(() => {
+    S.stRemain--;
+    updateSTNum(S.stRemain, numEl, subEl);
+    if (S.stRemain <= 0) {
+      clearInterval(S.stInterval);
+      overlay.classList.remove('show');
+      startRecording();
+    }
+  }, 1000);
+}
+
+function updateSTNum(n, numEl, subEl) {
+  numEl.textContent = n > 0 ? n : '📷';
+  numEl.className = n <= 3 ? (n === 0 ? 'go' : 'warn') : '';
+  numEl.classList.remove('pop'); void numEl.offsetWidth; numEl.classList.add('pop');
+  subEl.textContent = n > 3 ? 'カメラの前に立ってください' : n > 0 ? '姿勢を整えてください…' : '撮影開始！';
+  beep(n === 0 ? 1100 : n <= 3 ? 880 : 660, n === 0 ? 0.2 : 0.1);
+}
+
+function cancelTimer() {
+  clearInterval(S.stInterval);
+  S.phase = 'idle';
+  document.getElementById('st-overlay').classList.remove('show');
+  document.getElementById('btn-capture').disabled = false;
+  document.getElementById('quality-row').style.display = 'flex';
+  setToolbarEnabled(true);
+}
+
+// ─────────────────────────────────────
+// 録画
+// ─────────────────────────────────────
+function startRecording() {
+  S.phase    = 'recording';
+  S.recStart = Date.now();
+  const dur  = S.duration * 1000;
+
+  document.getElementById('rec-badge').classList.add('show');
+  document.getElementById('prog-wrap').classList.add('show');
+  document.getElementById('quality-row').style.display = 'flex';
+  beep(1100, 0.18);
+
+  S.recInterval = setInterval(() => {
+    const el    = Date.now() - S.recStart;
+    const pct   = Math.min(el / dur * 100, 100);
+    const rem   = Math.max(0, (dur - el) / 1000);
+    document.getElementById('prog-fill').style.width   = pct + '%';
+    document.getElementById('prog-sec').textContent    = rem.toFixed(1);
+    document.getElementById('rec-time').textContent    = rem.toFixed(1) + 's';
+    if (el >= dur) clearInterval(S.recInterval);
+  }, 80);
+
+  S.recTimeout = setTimeout(finishRecording, dur);
+}
+
+function finishRecording() {
+  clearInterval(S.recInterval);
+  clearTimeout(S.recTimeout);
+  S.phase = 'done';
+
+  document.getElementById('rec-badge').classList.remove('show');
+  document.getElementById('prog-wrap').classList.remove('show');
+  document.getElementById('prog-fill').style.width = '0%';
+
+  if (!S.bestFrame) {
+    showErr('ポーズを検出できませんでした。全身がカメラに映るようにして再試行してください。');
+    resetAfterFail(); return;
+  }
+
+  const useLms = S.validLandmarks.length >= 5 ? S.validLandmarks : S.allLandmarks;
+  if (useLms.length === 0) {
+    showErr('有効なフレームがありませんでした。再試行してください。');
+    resetAfterFail(); return;
+  }
+
+  showErr('');
+  const avgLms = averageLandmarks(useLms);
+  const dir    = DIRECTIONS[S.dirIdx];
+  const midX   = calcMidlineX(avgLms, dir.type);
+  const pxMm   = calcPxPerMm(avgLms, S.bestFrame.rawCanvas.height);
+
+  S.data[S.dirIdx] = {
+    rawCanvas: S.bestFrame.rawCanvas,
+    avgLms, dir, midX, pxMm,
+    frameCount: useLms.length,
+    totalCount: S.allLandmarks.length,
+    usedValid:  S.validLandmarks.length >= 5,
+    camLabel:   S.stream?.getVideoTracks()[0]?.label || '',
+    orientLabel: ORIENT[S.orientation].label,
+  };
+
+  showCaptureResult(S.data[S.dirIdx]);
+  setToolbarEnabled(true);
+}
+
+function resetAfterFail() {
+  S.phase = 'idle';
+  document.getElementById('btn-capture').disabled = false;
+  document.getElementById('quality-row').style.display = 'flex';
+  setToolbarEnabled(true);
+}
+
+function resetRecordState() {
+  S.allLandmarks = []; S.validLandmarks = [];
+  S.bestFrame    = null; S.bestScore = -1;
+  document.getElementById('frame-cnt').textContent = '0';
+  document.getElementById('total-cnt').textContent = '0';
+  document.getElementById('q-frames').textContent  = '';
+}
+
+function setToolbarEnabled(enabled) {
+  const tb = document.getElementById('cam-toolbar');
+  tb.style.opacity       = enabled ? '1' : '0.4';
+  tb.style.pointerEvents = enabled ? 'auto' : 'none';
+}
+
+// ─────────────────────────────────────
+// 撮影結果プレビュー
+// ─────────────────────────────────────
+function showCaptureResult(d) {
+  const rc = document.getElementById('result-canvas');
+  rc.width = d.rawCanvas.width; rc.height = d.rawCanvas.height;
+  const ctx = rc.getContext('2d');
+  ctx.drawImage(d.rawCanvas, 0, 0);
+  drawSkeleton(ctx, d.avgLms, rc.width, rc.height);
+  drawMidline(ctx, d.midX, rc.width, rc.height, d.dir);
+
+  const vr = d.totalCount ? Math.round(d.frameCount / d.totalCount * 100) : 0;
+  document.getElementById('frame-info').textContent =
+    `有効 ${d.frameCount} フレーム (全 ${d.totalCount}, 有効率 ${vr}%)`;
+
+  const si = document.getElementById('scale-info');
+  if (d.pxMm) {
+    si.textContent = `${d.pxMm.toFixed(3)} px/mm`;
+    si.style.display = 'inline-flex';
+  } else {
+    si.style.display = 'none';
+  }
+
+  document.getElementById('result-box').classList.add('show');
+  document.getElementById('btn-next').textContent =
+    S.dirIdx === 3 ? '📊 評価レポートを表示' : '次の方向へ →';
+  document.getElementById('btn-area').style.display = 'none';
+}
+
+function retake() {
+  document.getElementById('result-box').classList.remove('show');
+  document.getElementById('btn-area').style.display = 'flex';
+  document.getElementById('btn-capture').disabled   = false;
+  document.getElementById('quality-row').style.display = 'flex';
+  S.phase = 'idle'; S.data[S.dirIdx] = null;
+}
+
+function nextDirection() {
+  S.dirIdx++;
+  if (S.dirIdx >= DIRECTIONS.length) { showAnalysis(); return; }
+  document.getElementById('result-box').classList.remove('show');
+  document.getElementById('btn-area').style.display  = 'flex';
+  document.getElementById('btn-capture').disabled    = false;
+  document.getElementById('quality-row').style.display = 'flex';
+  S.phase = 'idle';
+  resetRecordState();
+  updateStepBar();
+  updateDirUI();
+}
+
+// ─────────────────────────────────────
+// UI ヘルパー
+// ─────────────────────────────────────
+function updateDirUI() {
+  const dir = DIRECTIONS[S.dirIdx];
+  document.getElementById('dir-badge').textContent = dir.icon + ' ' + dir.name;
+  document.getElementById('dir-instr').textContent = dir.instr;
+}
+
+function updateStepBar() {
+  for (let i = 0; i < 4; i++) {
+    const el = document.getElementById('step-' + i);
+    el.className = 'step-item';
+    if (i < S.dirIdx)        el.classList.add('done');
+    else if (i === S.dirIdx) el.classList.add('active');
+  }
+}
+
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('screen-' + name).classList.add('active');
+}
+
+function showErr(msg) {
+  const b = document.getElementById('err-box');
+  b.style.display = msg ? 'block' : 'none';
+  b.textContent   = msg;
+}
+
+// ─────────────────────────────────────
+// 音声ビープ
+// ─────────────────────────────────────
+function beep(freq = 880, duration = 0.1) {
+  if (!audioCtx) return;
+  try {
+    const osc  = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.type = 'sine'; osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.start(); osc.stop(audioCtx.currentTime + duration + 0.05);
+  } catch(_) {}
+}
+
+// ─────────────────────────────────────
+// 描画
+// ─────────────────────────────────────
+function drawSkeleton(ctx, lms, w, h) {
+  ctx.lineWidth = 2;
+  for (const [a, b] of CONNECTIONS) {
+    const la = lms[a], lb = lms[b];
+    if (!la || !lb || la.visibility < 0.3 || lb.visibility < 0.3) continue;
+    ctx.strokeStyle = 'rgba(100,200,255,0.8)';
+    ctx.beginPath(); ctx.moveTo(la.x*w, la.y*h); ctx.lineTo(lb.x*w, lb.y*h); ctx.stroke();
+  }
+  for (let i = 0; i < lms.length; i++) {
+    const lm = lms[i];
+    if (!lm || lm.visibility < 0.3) continue;
+    ctx.fillStyle = i <= 10 ? 'rgba(251,211,141,.9)' : i <= 22 ? 'rgba(99,179,237,.9)' : 'rgba(104,211,145,.9)';
+    ctx.beginPath(); ctx.arc(lm.x*w, lm.y*h, 4, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+function drawMidline(ctx, midX, w, h, dir) {
+  const mx     = midX * w;
+  const isSide = dir.type === 'side_right' || dir.type === 'side_left';
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,80,80,0.9)'; ctx.lineWidth = 2;
+  ctx.setLineDash([8,5]);
+  ctx.beginPath(); ctx.moveTo(mx,0); ctx.lineTo(mx,h); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255,80,80,0.9)';
+  ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 3;
+  ctx.fillText(isSide ? '鉛直線' : '正中線', mx+5, 6);
+  ctx.restore();
+}
+
+function drawAnnotations(ctx, d) {
+  const { avgLms, midX, dir, pxMm } = d;
+  if (!pxMm) return;
+  const w = ctx.canvas.width, h = ctx.canvas.height;
+  const isFB = dir.type === 'front' || dir.type === 'back';
+  const mxPx = midX * w;
+  ctx.font = 'bold 12px sans-serif'; ctx.textBaseline = 'middle';
+
+  if (isFB) {
+    const pts = [
+      { idx: LM.NOSE,                        label:'頭部',    color:'#FBD38D' },
+      { idx:[LM.L_SHOULDER, LM.R_SHOULDER],  label:'肩中点',  color:'#63B3ED' },
+      { idx:[LM.L_HIP,      LM.R_HIP],       label:'骨盤中点',color:'#68D391' },
+      { idx:[LM.L_KNEE,     LM.R_KNEE],      label:'膝中点',  color:'#B794F4' },
+    ];
+    for (const p of pts) {
+      let x, y;
+      if (Array.isArray(p.idx)) {
+        const la = avgLms[p.idx[0]], ra = avgLms[p.idx[1]];
+        if (!la||!ra||la.visibility<0.3||ra.visibility<0.3) continue;
+        x=((la.x+ra.x)/2)*w; y=((la.y+ra.y)/2)*h;
+      } else {
+        const lm = avgLms[p.idx]; if (!lm||lm.visibility<0.3) continue;
+        x=lm.x*w; y=lm.y*h;
+      }
+      _annotLine(ctx, mxPx, y, x, y, p.label, Math.round((x/w-midX)*w/pxMm), p.color);
+    }
+  } else {
+    const isRight = dir.type === 'side_right';
+    const sign    = isRight ? 1 : -1;
+    const pts = [
+      { idx: isRight?LM.R_EAR:LM.L_EAR,           label:'耳',   color:'#FBD38D' },
+      { idx: isRight?LM.R_SHOULDER:LM.L_SHOULDER,  label:'肩',   color:'#63B3ED' },
+      { idx: isRight?LM.R_HIP:LM.L_HIP,            label:'骨盤', color:'#68D391' },
+      { idx: isRight?LM.R_KNEE:LM.L_KNEE,          label:'膝',   color:'#B794F4' },
+    ];
+    for (const p of pts) {
+      const lm = avgLms[p.idx]; if (!lm||lm.visibility<0.3) continue;
+      _annotLine(ctx, mxPx, lm.y*h, lm.x*w, lm.y*h,
+        p.label, Math.round(sign*(lm.x-midX)*w/pxMm), p.color);
+    }
+  }
+  ctx.textBaseline = 'alphabetic';
+}
+
+function _annotLine(ctx, x1, y, x2, _y, label, mm, color) {
+  ctx.save();
+  ctx.strokeStyle=color; ctx.lineWidth=1.5; ctx.setLineDash([4,3]);
+  ctx.beginPath(); ctx.moveTo(x1,y); ctx.lineTo(x2,y); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle=color; ctx.beginPath(); ctx.arc(x2,y,5,0,Math.PI*2); ctx.fill();
+  ctx.textAlign = x2>x1 ? 'left' : 'right';
+  ctx.shadowColor='rgba(0,0,0,.85)'; ctx.shadowBlur=4;
+  ctx.fillStyle='white';
+  ctx.fillText(`${label}: ${mm>0?'+':''}${mm}mm`, x2>x1?x2+8:x2-8, y);
+  ctx.shadowBlur=0; ctx.restore();
+}
+
+// ─────────────────────────────────────
+// 計算
+// ─────────────────────────────────────
+function calcScore(lms) {
+  const keys = [LM.L_SHOULDER,LM.R_SHOULDER,LM.L_HIP,LM.R_HIP,
+                LM.L_KNEE,LM.R_KNEE,LM.L_ANKLE,LM.R_ANKLE];
+  return keys.reduce((s,i) => s+(lms[i]?.visibility||0), 0) / keys.length;
+}
+
+function averageLandmarks(frames) {
+  if (!frames.length) return null;
+  return Array.from({ length: frames[0].length }, (_, i) => {
+    let sx=0,sy=0,sz=0,sv=0,cnt=0;
+    for (const f of frames) {
+      const lm=f[i]; if(lm&&lm.visibility>0.1){sx+=lm.x;sy+=lm.y;sz+=(lm.z||0);sv+=lm.visibility;cnt++;}
+    }
+    return cnt>0 ? {x:sx/cnt,y:sy/cnt,z:sz/cnt,visibility:sv/cnt} : {x:0,y:0,z:0,visibility:0};
+  });
+}
+
+function calcMidlineX(lms, type) {
+  const la=lms[LM.L_ANKLE], ra=lms[LM.R_ANKLE];
+  if (type==='front'||type==='back') {
+    if(la&&ra&&la.visibility>0.2&&ra.visibility>0.2) return (la.x+ra.x)/2;
+  } else if (type==='side_right') {
+    if(ra&&ra.visibility>0.2) return ra.x;
+  } else if (type==='side_left') {
+    if(la&&la.visibility>0.2) return la.x;
+  }
+  return 0.5;
+}
+
+function calcPxPerMm(lms, canvasH) {
+  const nose=lms[LM.NOSE], la=lms[LM.L_ANKLE], ra=lms[LM.R_ANKLE];
+  if (!nose||nose.visibility<0.4) return null;
+  const laOk=la&&la.visibility>0.2, raOk=ra&&ra.visibility>0.2;
+  let ankY;
+  if (laOk&&raOk) ankY=(la.y+ra.y)/2*canvasH;
+  else if (laOk)  ankY=la.y*canvasH;
+  else if (raOk)  ankY=ra.y*canvasH;
+  else return null;
+  const pixH=Math.abs(ankY-nose.y*canvasH);
+  if (pixH<20) return null;
+  return pixH / (S.height * 10 * 0.88);
+}
+
+function calcMetrics(d) {
+  const {avgLms,midX,dir,pxMm} = d;
+  const w=d.rawCanvas.width, h=d.rawCanvas.height;
+  const isFB = dir.type==='front'||dir.type==='back';
+  const toX  = dx => pxMm ? Math.round(dx*w/pxMm) : null;
+  const toY  = dy => pxMm ? Math.round(dy*h/pxMm) : null;
+  const rows = [];
+
+  if (isFB) {
+    const nose=avgLms[LM.NOSE];
+    if(nose&&nose.visibility>0.3) rows.push({label:'頭部 横偏位（鼻）',mm:toX(nose.x-midX),note:'正→画像右 / 負→画像左'});
+    const ls=avgLms[LM.L_SHOULDER],rs=avgLms[LM.R_SHOULDER];
+    if(ls&&rs&&ls.visibility>0.3&&rs.visibility>0.3){
+      rows.push({label:'肩中点 横偏位',         mm:toX((ls.x+rs.x)/2-midX),note:'正→画像右 / 負→画像左'});
+      rows.push({label:'肩 高さの差（左y−右y）', mm:toY(ls.y-rs.y),          note:'正→画像右肩が高い / 負→画像左肩が高い'});
+    }
+    const lh=avgLms[LM.L_HIP],rh=avgLms[LM.R_HIP];
+    if(lh&&rh&&lh.visibility>0.3&&rh.visibility>0.3){
+      rows.push({label:'骨盤中点 横偏位',           mm:toX((lh.x+rh.x)/2-midX),note:'正→画像右 / 負→画像左'});
+      rows.push({label:'骨盤 高さの差（左y−右y）', mm:toY(lh.y-rh.y),          note:'正→画像右骨盤が高い / 負→画像左骨盤が高い'});
+    }
+    const lk=avgLms[LM.L_KNEE],rk=avgLms[LM.R_KNEE];
+    if(lk&&rk&&lk.visibility>0.3&&rk.visibility>0.3){
+      rows.push({label:'膝中点 横偏位',         mm:toX((lk.x+rk.x)/2-midX),note:'正→画像右 / 負→画像左'});
+      rows.push({label:'膝 高さの差（左y−右y）', mm:toY(lk.y-rk.y),          note:'正→画像右膝が高い / 負→画像左膝が高い'});
+    }
+  } else {
+    const isRight=dir.type==='side_right', sign=isRight?1:-1;
+    const eI=isRight?LM.R_EAR:LM.L_EAR, sI=isRight?LM.R_SHOULDER:LM.L_SHOULDER;
+    const hI=isRight?LM.R_HIP:LM.L_HIP, kI=isRight?LM.R_KNEE:LM.L_KNEE;
+    const aI=isRight?LM.R_ANKLE:LM.L_ANKLE;
+    const ank=avgLms[aI];
+    const mkR=(idx,lbl)=>{const lm=avgLms[idx];if(!lm||!ank||lm.visibility<0.3||ank.visibility<0.2)return;rows.push({label:lbl,mm:toX(sign*(lm.x-ank.x)),note:'正→前方偏位 / 負→後方偏位'});};
+    mkR(eI,'耳   前後偏位（足首基準）');
+    mkR(sI,'肩   前後偏位（足首基準）');
+    mkR(hI,'骨盤 前後偏位（足首基準）');
+    mkR(kI,'膝   前後偏位（足首基準）');
+    const ear=avgLms[eI],sh=avgLms[sI];
+    if(ear&&sh&&ear.visibility>0.3&&sh.visibility>0.3)
+      rows.push({label:'頭部前方位（耳−肩）',mm:toX(sign*(ear.x-sh.x)),note:'正→頭部前方偏位 / 負→後方'});
+  }
+  return rows;
+}
+
+// ─────────────────────────────────────
+// 解析画面
+// ─────────────────────────────────────
+function showAnalysis() {
+  stopCamera();
+  document.getElementById('report-meta').textContent =
+    `撮影日時: ${new Date().toLocaleString('ja-JP')} ／ 身長: ${S.height}cm ／ 撮影時間: ${S.duration}秒/方向 ／ 有効フレーム閾値: ${Math.round(VIS_THRESHOLD*100)}%`;
+  showScreen('analysis');
+  showTab(0);
+}
+
+function showTab(idx) {
+  document.querySelectorAll('.tab-btn').forEach((b,i)=>b.classList.toggle('active',i===idx));
+  const d=S.data[idx];
+  const content=document.getElementById('tab-content');
+  if (!d){content.innerHTML='<p style="color:#718096;padding:2rem;text-align:center;">撮影データなし</p>';return;}
+
+  const rows=calcMetrics(d);
+  const ac=document.createElement('canvas');
+  ac.width=d.rawCanvas.width; ac.height=d.rawCanvas.height;
+  const ctx=ac.getContext('2d');
+  ctx.drawImage(d.rawCanvas,0,0);
+  drawSkeleton(ctx,d.avgLms,ac.width,ac.height);
+  drawMidline(ctx,d.midX,ac.width,ac.height,d.dir);
+  drawAnnotations(ctx,d);
+  const imgSrc=ac.toDataURL('image/jpeg',0.92);
+
+  const vr=d.totalCount?Math.round(d.frameCount/d.totalCount*100):'-';
+  const badge=d.usedValid
+    ?`<span class="frame-badge">有効 ${d.frameCount}F 平均 (全${d.totalCount}, 有効率${vr}%)</span>`
+    :`<span class="warn-badge">⚠ 有効F不足 — 全${d.totalCount}F 平均</span>`;
+
+  const scaleLine=d.pxMm
+    ?`<strong>${d.pxMm.toFixed(3)} px/mm</strong>（身長 ${S.height}cm 基準）`
+    :'<span style="color:#e53e3e">⚠ スケール換算不可（足首/鼻の検出不足）</span>';
+
+  const tRows=rows.length
+    ?rows.map(r=>{
+        const mm=r.mm;
+        const val=mm===null?'N/A':`${mm>0?'+':''}${mm}`;
+        const cls=mm===null?'':Math.abs(mm)<5?'neutral':mm>0?'positive':'negative';
+        return `<tr><td>${r.label}</td><td class="val-num ${cls}">${val}<span style="font-size:.75em;opacity:.65"> mm</span></td><td style="color:#a0aec0;font-size:.78rem">${r.note}</td></tr>`;
+      }).join('')
+    :'<tr><td colspan="3" style="color:#a0aec0;text-align:center;padding:1rem">計測データなし</td></tr>';
+
+  content.innerHTML=`
+    <div class="analysis-layout">
+      <div>
+        <img src="${imgSrc}" style="width:100%;border-radius:10px;display:block;">
+        <div style="font-size:.75rem;color:#a0aec0;margin-top:.4rem;text-align:center">${d.dir.midDesc}</div>
+        <div style="margin-top:.5rem;display:flex;flex-wrap:wrap;gap:.4rem">${badge}</div>
+        <div style="margin-top:.35rem;font-size:.8rem;color:#718096">
+          スケール: ${scaleLine}<br>
+          カメラ: ${d.camLabel||'不明'} ／ ${d.orientLabel}
+        </div>
+      </div>
+      <div>
+        <h3>${d.dir.name} — 計測値</h3>
+        <table class="mtable">
+          <thead><tr><th>項目</th><th style="text-align:right">計測値</th><th>備考</th></tr></thead>
+          <tbody>${tRows}</tbody>
+        </table>
+        <div style="margin-top:1rem;font-size:.76rem;color:#a0aec0;line-height:1.7">
+          ※ 目安: <span style="color:#276749">±5mm未満</span> / <span style="color:#d69e2e">5〜15mm</span> / <span style="color:#e53e3e">15mm超</span><br>
+          ※ 側面: 右側面は画像右が前方方向の正、左側面は画像左が前方方向の正<br>
+          ※ MediaPipe 精度モード2 ／ 有効フレーム閾値 ${Math.round(VIS_THRESHOLD*100)}%
+        </div>
+      </div>
+    </div>`;
+}
+
+// ─────────────────────────────────────
+// クリーンアップ・リセット
+// ─────────────────────────────────────
+function stopCamera() {
+  if (S.raf)    { cancelAnimationFrame(S.raf); S.raf=null; }
+  if (S.stream) { S.stream.getTracks().forEach(t=>t.stop()); S.stream=null; }
+  clearInterval(S.stInterval); clearInterval(S.recInterval); clearTimeout(S.recTimeout);
+  document.getElementById('st-overlay').classList.remove('show');
+}
+
+function resetAll() {
+  stopCamera();
+  Object.assign(S, {
+    dirIdx:0,data:[],phase:'idle',sending:false,
+    allLandmarks:[],validLandmarks:[],bestFrame:null,bestScore:-1,
+  });
+  document.getElementById('result-box').classList.remove('show');
+  document.getElementById('btn-area').style.display='flex';
+  document.getElementById('btn-capture').disabled=false;
+  document.getElementById('quality-row').style.display='none';
+  document.getElementById('prog-wrap').classList.remove('show');
+  document.getElementById('rec-badge').classList.remove('show');
+  setToolbarEnabled(true);
+  showErr('');
+  showScreen('setup');
+}
+
+document.addEventListener('keydown', e=>{
+  if(e.key==='Escape'&&S.phase==='selfTimer') cancelTimer();
+});
+</script>
+</body>
+</html>
